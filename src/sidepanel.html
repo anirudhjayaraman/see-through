@@ -15,7 +15,7 @@
   <form id="settings" hidden>
     <label for="key">Claude API key</label>
     <input type="password" id="key" autocomplete="off" placeholder="sk-ant-...">
-    <p class="note">Kept unencrypted in this browser and sent only to Anthropic. Use a key with a low spending limit.</p>
+    <p class="note"><a href="https://platform.claude.com/settings/keys" target="_blank" rel="noreferrer">Create a key</a>. It is kept unencrypted in this browser and sent only to Anthropic. Use a key with a low spending limit.</p>
     <label for="model">Model</label>
     <select id="model"></select>
     <button class="main">Save</button>
@@ -24,6 +24,7 @@
   <main>
     <button id="check" class="main">Check this page</button>
     <p id="mode" class="note"></p>
+    <button id="add-key" class="second">Add a Claude key to check claims and facts</button>
     <p id="status" role="status"></p>
     <div id="result"></div>
   </main>

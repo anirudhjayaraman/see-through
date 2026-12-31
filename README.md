@@ -23,8 +23,8 @@ Click **Check this page** to get a headline such as "4 of 5 claims are BS". Each
 2. Turn on **Developer mode**, click **Load unpacked** and choose this folder.
 3. Open a page and click the BS Detector icon.
 
-It works straight away without a key, but only finds common hype phrases. This part uses no AI, and nothing leaves your computer.
-To check claims and facts, add a Claude API key in **Settings**. The page text then goes to Anthropic.
+Without a key it runs in basic mode, which only finds common hype phrases. This part uses no AI, and nothing leaves your computer.
+To check claims and facts, click **Add a Claude key**. The page text then goes to Anthropic.
 Chrome keeps the key unencrypted, so use one with a low spending limit.
 
 ## How it works
@@ -77,14 +77,14 @@ An example reply was added to the prompt after an earlier run on these same 12 t
 
 ## Tests
 
-`npm test` runs 14 tests against a stand-in for the Claude API. It needs Node 22 or later, and no key or packages.
+`npm test` runs 15 tests against a stand-in for the Claude API. It needs Node 22 or later, and no key or packages.
 
 ## Limits
 
 - It can be wrong. Open the source before you rely on a result.
 - "Can't tell" is common for small companies and private figures.
 - The test texts are short and invented, and the right answers are judgement calls. One run can't separate close models.
-- LinkedIn and X change their pages often, which can break finding the post. Selecting the text avoids this.
+- On a feed, it checks the posts on your screen, up to 8 claims in all. Scroll and check again for more, or select one post's text.
 - Without a key, it only knows English phrases.
 - It reads the first 30,000 characters of a page.
 

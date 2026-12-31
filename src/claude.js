@@ -152,7 +152,7 @@ export function findClaims({ page, ...options }) {
   return askWithRetry({
     ...options,
     system: CLAIMS_SYSTEM,
-    prompt: `Type: ${page.type}\nTitle: ${page.title}\n\n<page>\n${page.text.replaceAll('</page>', '')}\n</page>`,
+    prompt: `${page.posts > 1 ? `These are ${page.posts} separate posts, split by ---. Cover every post that makes a claim.\n` : ''}Type: ${page.type}\nTitle: ${page.title}\n\n<page>\n${page.text.replaceAll('</page>', '')}\n</page>`,
     check: (reply) => checkClaims(reply, page.text),
   });
 }

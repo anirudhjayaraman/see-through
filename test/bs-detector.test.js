@@ -132,6 +132,13 @@ test('retries once and sends the error', () => fakeClaude([{ text: '{"a":' }, { 
   assert.ok(requests[1].messages[2].content.includes(told[0]));
 }));
 
+test('several posts are sent as separate posts', () => fakeClaude([{ text: good }, { text: good }], async (options, requests) => {
+  await findClaims({ ...options, page: { ...PAGE, posts: 3 } });
+  await findClaims(options);
+  assert.match(requests[0].messages[0].content, /3 separate posts/);
+  assert.doesNotMatch(requests[1].messages[0].content, /separate posts/);
+}));
+
 test('gives up after one retry', () => fakeClaude([{ text: 'no' }, { text: '' }], async (options, requests) => {
   const r = await findClaims(options);
   assert.equal(r.ok, false);

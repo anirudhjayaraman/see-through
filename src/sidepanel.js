@@ -15,7 +15,7 @@ function el(tag, className, ...children) {
   return node;
 }
 const button = (className, label, onclick) => Object.assign(el('button', className, label), { type: 'button', onclick });
-const show = (...children) => $('result').replaceChildren(...children);
+const show = (...children) => $('result').replaceChildren(...children.filter(Boolean));
 function status(text, isError = false) {
   $('status').textContent = text;
   $('status').className = isError ? 'error' : '';
@@ -35,7 +35,7 @@ async function getPage() {
   } catch {
     throw new Error("Can't read this page. Click the BS Detector icon in the toolbar while on it, then try again. Chrome's own pages can't be read.");
   }
-  if (!page?.text) throw new Error('No text found on this page. Try selecting some.');
+  if (!page?.text) throw new Error("Couldn't find any text to check. Select the text you want, then try again.");
   return page;
 }
 /** If the user has moved to another page, the results still show in the panel, just without marks. */
@@ -45,8 +45,9 @@ const markItems = (page, items) => inPage(markPage, page.url, items).catch(() =>
 function card({ colour, label, text, why, url }, page, index) {
   const quote = page
     ? button('quote', `“${text}”`, async () => {
-      const shown = await inPage(showMark, page.url, index).catch(() => false);
-      status(shown ? '' : "Can't find that here. Has the page changed?", !shown);
+      const found = await inPage(showMark, page.url, index).catch(() => 'gone');
+      if (found === 'folded') status('That part is folded. Click “more” on the post to see it.');
+      else status(found === 'shown' ? '' : "Can't find that here. Has the page changed?", found !== 'shown');
     })
     : el('span', 'quote', `“${text}”`);
   const source = url && Object.assign(el('a', '', new URL(url).hostname.replace(/^www\./, '')), { href: url, target: '_blank', rel: 'noreferrer' });
@@ -62,6 +63,9 @@ const footer = (page, note) => el('div', 'claim',
   el('p', 'note', `${note}${page.truncated ? ' Only the first 30,000 characters were read.' : ''}`),
   button('plain', 'Clear marks', () => inPage(clearMarks).catch(() => {})));
 
+/** On a feed, says how much was checked. */
+const about = ({ posts, areWholePosts }) => posts && el('p', 'note', `Checked the ${!areWholePosts ? 'text' : posts === 1 ? 'post' : `${posts} posts`} on your screen. Scroll and check again for more.`);
+
 // ---- The check ----
 
 async function checkWithoutAI() {
@@ -70,8 +74,9 @@ async function checkWithoutAI() {
   await markItems(page, phrases);
   show(
     el('p', 'headline', phrases.length ? `${phrases.length} hype ${phrases.length === 1 ? 'phrase' : 'phrases'}` : 'No hype phrases found'),
+    about(page),
     ...phrases.map((p, i) => card({ colour: 'bs', label: 'Hype', text: p.text, why: `Plain English: ${p.plain}` }, page, i)),
-    footer(page, 'This only looks for common hype phrases.'),
+    footer(page, 'Basic mode only looks for common hype phrases. It does not understand the text.'),
   );
 }
 
@@ -83,8 +88,8 @@ async function checkWithClaude({ apiKey, model }, signal) {
   };
 
   status('Finding claims...');
-  show();
-  const found = await findClaims({ ...options, onText: (text) => show(...claimsSoFar(text).map((claim) => claimCard(claim))) });
+  show(about(page));
+  const found = await findClaims({ ...options, onText: (text) => show(about(page), ...claimsSoFar(text).map((claim) => claimCard(claim))) });
   if (!found.ok) {
     show(...found.attempts.at(-1).errors.map((error) => el('p', 'note', error)));
     throw new Error('Claude’s reply failed the checks twice, so there is no result. Try again.');
@@ -93,7 +98,7 @@ async function checkWithClaude({ apiKey, model }, signal) {
   const { claims } = found.data;
   const attempts = [...found.attempts];
   const showClaims = async () => {
-    show(...claims.map((claim, i) => claimCard(claim, page, i)));
+    show(about(page), ...claims.map((claim, i) => claimCard(claim, page, i)));
     await markItems(page, claims.map((claim) => ({ quote: claim.quote, mark: mark(claim) })));
   };
   await showClaims();
@@ -128,13 +133,15 @@ async function showSettings() {
   const { apiKey, model } = await settings();
   $('key').value = apiKey;
   $('model').value = model;
-  $('mode').textContent = apiKey
-    ? 'Sends the page text to Claude. Select some text to check only that.'
-    : 'Finds hype phrases on this computer. Add a Claude key in Settings to check claims and facts.';
+  $('mode').textContent = `${apiKey
+    ? 'Sends the page text to Claude, which checks the claims and looks up the facts.'
+    : 'Basic mode: finds hype phrases only.'} On a feed, it checks every post on your screen.`;
+  $('add-key').hidden = Boolean(apiKey);
 }
 function openSettings(open) {
   $('settings').hidden = !open;
   $('settings-btn').setAttribute('aria-expanded', open);
+  if (open) $('key').focus();
 }
 
 $('check').onclick = async () => {
@@ -153,12 +160,15 @@ $('check').onclick = async () => {
     $('check').textContent = 'Check this page';
   }
 };
+$('add-key').onclick = () => openSettings(true);
 $('settings-btn').onclick = () => openSettings($('settings').hidden);
 $('settings').onsubmit = async (event) => {
   event.preventDefault();
   await store.set({ claudeKey: $('key').value.trim(), claudeModel: $('model').value });
   await showSettings();
   openSettings(false);
+  show();
+  status($('key').value ? 'Key saved. Now click Check this page.' : '');
 };
 $('model').append(...Object.entries(MODELS).map(([id, m]) => new Option(m.name, id)));
 await showSettings();

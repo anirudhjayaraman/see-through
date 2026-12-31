@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Endless feed</title>
+<!-- An endless feed laid out like LinkedIn's: it scrolls inside <main>, with zero-height wrappers. Add ?plain to leave out its labels. -->
+<style>
+  html, body { height: 100%; overflow: hidden; }
+  main { height: calc(100vh - 80px); overflow-y: scroll; }
+  .c { display: contents; }
+  body { margin: 0; font: 15px/1.5 sans-serif; background: #f4f2ee; }
+  nav { position: sticky; top: 0; height: 52px; background: #fff; border-bottom: 1px solid #ccc; z-index: 2; }
+  .a1 { display: grid; grid-template-columns: 90px 1fr 90px; gap: 12px; padding: 12px; }
+  .q7 { background: #fff; border-radius: 8px; margin-bottom: 10px; padding: 12px; }
+  .z3 { height: 260px; background: #cdd7e4; margin: 10px 0; }
+  .k9 { max-height: 4.5em; overflow: hidden; }
+  a { color: #333; text-decoration: none; display: block; }
+</style>
+</head>
+<body>
+<nav>Home · My network · Jobs</nav>
+<div class="a1"><aside>Your profile</aside><main><div class="p0">Start a post</div><div id="feed"></div></main><aside>News today</aside></div>
+<script>
+const posts = [
+  ['<p>Post NUM. Most founders fail because they think too small. Our revolutionary mindset system changes that.</p><p>Second paragraph NUM: join 4,000 members before Friday.</p>', ''],
+  ['Post NUM. We cut our build time from 14 minutes to 6 by caching dependencies.<br><br>The full write-up has every setting we changed.', '<div class="z3"></div>'],
+  ['Post NUM. Hiring!', '<div class="z3"></div>'],
+];
+let count = 0;
+function more() {
+  for (let i = 0; i < 6; i++) {
+    const [words, media] = posts[count % posts.length];
+    count += 1;
+    const html = `<div class="c"><div class="q7" role="listitem">
+      <div><a href="#">Person ${count}</a><a href="#">Helping ambitious leaders unlock world-class growth and seamless transformation since 2009</a><button>Follow</button></div>
+      <div class="k9x"><div class="k9"><span data-testid="expandable-text-box">${words.replaceAll('NUM', count)}</span></div><button>…more</button></div>${media}
+      <div><button>Like</button><button>Comment</button><button>Repost</button></div>
+      <div data-testid="x-commentList"><div><a href="#">Commenter</a><span data-testid="expandable-text-box">Comment on ${count}: this is a total game changer and everyone on earth should read it right now, truly unprecedented.</span><button>Reply</button></div></div>
+    </div></div>`;
+    feed.insertAdjacentHTML('beforeend', location.search === '?plain' ? html.replace(/ (data-testid|role)="[^"]*"/g, '') : html);
+  }
+}
+more();
+const main = document.querySelector('main');
+main.addEventListener('scroll', () => { if (main.scrollTop + innerHeight * 2 > main.scrollHeight) more(); });
+</script>
+</body>
+</html>

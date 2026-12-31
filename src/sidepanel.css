@@ -17,6 +17,7 @@ h1 { margin: 0; font-size: 16px; }
 button { font: inherit; color: inherit; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--open); outline-offset: 2px; }
 .main { width: 100%; padding: 12px; font-weight: 600; color: var(--bg); background: var(--text); border: 0; border-radius: 8px; }
+.second { width: 100%; padding: 10px; font-weight: 600; background: none; border: 1px solid var(--open); border-radius: 8px; color: var(--open); }
 .plain { padding: 0; border: 0; background: none; color: var(--muted); font-size: 12px; text-decoration: underline; }
 
 form { padding-bottom: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }

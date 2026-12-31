@@ -14,16 +14,38 @@ export function readPage() {
   const selection = getSelection();
   if (String(selection).trim()) return result('selected text', String(selection), selection.getRangeAt(0).cloneRange());
 
-  const posts = onSite('linkedin.com') ? '.feed-shared-update-v2__description-wrapper, .feed-shared-text, .update-components-text'
-    : onSite('x.com') || onSite('twitter.com') ? '[data-testid="tweetText"]' : null;
-  if (posts) {
-    const all = [...document.querySelectorAll(posts)].filter((el) => el.innerText.trim());
-    const onScreen = all.find((el) => {
+  // A feed never ends, so check every post that is on the screen now.
+  const isFeed = document.querySelector('[role="feed"]') || (['linkedin.com', 'x.com', 'twitter.com', 'facebook.com', 'threads.com', 'reddit.com'].some(onSite)
+    && !/^\/(pulse|jobs|learning)\//.test(location.pathname));
+  if (isFeed) {
+    const onScreen = (el) => {
       const box = el.getBoundingClientRect();
-      return box.bottom > 0 && box.top < innerHeight;
-    });
-    const post = onScreen || all[0];
-    if (post) return result('post', post.innerText, [post]);
+      return box.width > 0 && Math.min(box.bottom, innerHeight) - Math.max(box.top, 0) > Math.min(40, box.height / 2);
+    };
+    const outermost = (els) => els.filter((el) => !els.some((other) => other !== el && other.contains(el)));
+
+    // The names LinkedIn and X give to a post's own text. A post counts as on screen even if only its picture is.
+    const postText = '[data-testid="expandable-text-box"], .update-components-text, .feed-shared-text, [data-testid="tweetText"]';
+    const comments = '[data-testid*="commentList"], .comments-comments-list, .comments-comment-list';
+    const wholePost = '[role="listitem"], [role="article"], article, .feed-shared-update-v2';
+    let posts = outermost([...document.querySelectorAll(postText)].filter((el) => (
+      el.innerText.trim() && !el.closest(comments) && onScreen(el.closest(wholePost) || el))));
+
+    const areWholePosts = posts.length > 0;
+    // On other sites, or if those names change, take every longer piece of text on the screen.
+    if (!posts.length) {
+      const lengths = new Map();
+      const walker = document.createTreeWalker(document.querySelector('main, [role="main"]') || document.body, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        let block = walker.currentNode.parentElement;
+        if (block.closest('a, button, [role="button"], nav, aside, header, footer, script, style, noscript')) continue;
+        while (block !== document.body && /^(inline|contents)/.test(getComputedStyle(block).display)) block = block.parentElement;
+        lengths.set(block, (lengths.get(block) || 0) + walker.currentNode.data.trim().length);
+      }
+      posts = outermost([...lengths].filter(([block, length]) => length >= 60 && onScreen(block)).map(([block]) => block));
+    }
+    const withoutMore = (text) => text.trim().replace(/\s*(…|\.\.\.)\s*(see |show |read )?more$/i, '');
+    return { ...result('feed', posts.map((el) => withoutMore(el.innerText)).join('\n\n---\n\n'), posts), posts: posts.length, areWholePosts };
   }
 
   const root = document.querySelector('main, article, [role="main"]') || document.body;
@@ -97,13 +119,15 @@ export function markPage(url, items) {
   return found.map((ranges) => ranges.length > 0);
 }
 
-/** Scrolls to one marked item. Returns false if this is no longer the same page. */
+/** Scrolls to one marked item. Returns "shown", "folded" if it is behind a "more" button, or "gone". */
 export function showMark(url, index) {
   const range = location.href === url && globalThis.bsDetector?.ranges[index];
-  if (!range || !range.startContainer.isConnected) return false;
+  if (!range || !range.startContainer.isConnected) return 'gone';
   range.startContainer.parentElement.scrollIntoView({ block: 'center', behavior: 'smooth' });
   CSS.highlights.set('bs-focus', Object.assign(new Highlight(range), { priority: 1 }));
-  return true;
+  const { scope } = globalThis.bsDetector;
+  const post = Array.isArray(scope) && scope.find((el) => el.contains(range.startContainer));
+  return post && range.getBoundingClientRect().top >= post.getBoundingClientRect().bottom ? 'folded' : 'shown';
 }
 
 export function clearMarks() {
