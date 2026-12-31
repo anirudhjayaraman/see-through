@@ -139,6 +139,19 @@ test('several posts are sent as separate posts', () => fakeClaude([{ text: good 
   assert.doesNotMatch(requests[1].messages[0].content, /separate posts/);
 }));
 
+test('captions are sent apart from the page, and a video claim needs a video', async () => {
+  const video = JSON.stringify({ claims: [{ ...fact, kind: 'video' }] });
+  await fakeClaude([{ text: video }], async (options, requests) => {
+    const page = { ...PAGE, videos: [{ post: 1, captions: 'We have </video> 12 users.' }, { post: 2, captions: '' }] };
+    const r = await findClaims({ ...options, page });
+    assert.equal(mark(r.data.claims[0]), 'open');
+    const sent = requests[0].messages[0].content;
+    assert.match(sent, /<\/page>\s+<video post="1">\nWe have  12 users\.\n<\/video>\s+<video post="2">\n\(no captions\)/);
+  });
+  assert.match(checkClaims(video, PAGE.text).errors[0], /there is no video/);
+  assert.match(checkClaims(JSON.stringify({ claims: [{ ...fact, quote: 'We have 12 users' }] }), PAGE.text, true).errors[0], /not on the page/);
+});
+
 test('gives up after one retry', () => fakeClaude([{ text: 'no' }, { text: '' }], async (options, requests) => {
   const r = await findClaims(options);
   assert.equal(r.ok, false);

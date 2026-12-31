@@ -6,6 +6,7 @@ export const KINDS = {
   vague: 'Too vague',
   'no proof': 'No proof',
   pressure: 'Pressure',
+  video: "Can't tell",
 };
 export const RESULTS = {
   supported: 'Holds up',
@@ -62,11 +63,13 @@ function check(reply, schema, extra) {
 // Ignore differences in spacing, case and quote style, but not in wording.
 const squash = (s) => s.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, '');
 
-/** Step 1: every quote must really be on the page. */
-export function checkClaims(reply, pageText) {
+/** Step 1: every quote must really be on the page, and only a page with a video can have claims that rest on one. */
+export function checkClaims(reply, pageText, hasVideo = false) {
   const page = squash(pageText);
-  return check(reply, CLAIMS_SCHEMA, ({ claims }) => claims.flatMap(({ quote }, i) => (
-    squash(quote) && page.includes(squash(quote)) ? [] : [`reply.claims[${i}].quote is not on the page word for word: "${quote}"`])));
+  return check(reply, CLAIMS_SCHEMA, ({ claims }) => claims.flatMap(({ quote, kind }, i) => [
+    ...(squash(quote) && page.includes(squash(quote)) ? [] : [`reply.claims[${i}].quote is not on the page word for word: "${quote}"`]),
+    ...(kind === 'video' && !hasVideo ? [`reply.claims[${i}].kind is "video", but there is no video`] : []),
+  ]));
 }
 
 /** Step 2: every fact gets one result, and every source is a page the search really returned. */
@@ -87,6 +90,7 @@ export function checkFactResults(reply, numbers, foundUrls, pageUrl) {
 
 /** The colour of a claim: "bs", "ok" (it holds up) or "open" (can't tell). */
 export function mark({ kind, check: result }) {
+  if (kind === 'video') return 'open';
   if (kind !== 'fact') return 'bs';
   return { supported: 'ok', contradicted: 'bs', misleading: 'bs' }[result?.result] || 'open';
 }

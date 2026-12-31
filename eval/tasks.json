@@ -74,6 +74,38 @@
       "type": "LinkedIn post",
       "bs": "most",
       "text": "यह क्रांतिकारी कोर्स आपकी ज़िंदगी हमेशा के लिए बदल देगा। सफल लोग मौके का इंतज़ार नहीं करते। हमारा अनोखा तरीका आपके अंदर की असली ताकत को जगाता है। आज ही जुड़िए और अपने सपनों को सच कीजिए।"
+    },
+    {
+      "id": "opinion-only",
+      "type": "X post",
+      "bs": "zero",
+      "text": "I have been hard on our coach all season, so trust me when I say people are going too far. Watch the whole interview before you judge. She is blunt, not arrogant. I think she really respects this team."
+    },
+    {
+      "id": "video-unseen",
+      "type": "X post",
+      "bs": "zero",
+      "kind": "video",
+      "text": "This clip proves the new footbridge sways in light wind. Watch the cables at 0:12.",
+      "videos": [
+        {
+          "post": 1,
+          "captions": ""
+        }
+      ]
+    },
+    {
+      "id": "video-contradicts",
+      "type": "X post",
+      "bs": "most",
+      "kind": "no proof",
+      "text": "In this clip the mayor admits the library is closing for good.",
+      "videos": [
+        {
+          "post": 1,
+          "captions": "People keep asking me about the library. Let me be clear. The library is not closing. It will shut for two weeks in June for repairs, and then it reopens with longer hours."
+        }
+      ]
     }
   ],
   "facts": [

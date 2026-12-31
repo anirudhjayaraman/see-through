@@ -2,17 +2,35 @@
 // so none of them can use anything defined outside itself.
 
 /** Reads the text to check, and remembers where it came from so only that part gets marked. */
-export function readPage() {
+export async function readPage() {
   const MAX_CHARS = 30000;
   const onSite = (domain) => location.hostname === domain || location.hostname.endsWith('.' + domain);
-  const result = (type, text, scope) => {
+  const wholePost = '[role="listitem"], [role="article"], article, .feed-shared-update-v2';
+
+  /** The captions of each video inside an element, or "" for a video without any. Nothing is played. */
+  const videosIn = (el) => Promise.all([...el.querySelectorAll('video')].filter((v) => v.getBoundingClientRect().width >= 200).slice(0, 3).map(async (video) => {
+    const track = [...video.textTracks].find((t) => ['captions', 'subtitles'].includes(t.kind));
+    if (!track) return '';
+    const { mode } = track;
+    if (mode === 'disabled') track.mode = 'hidden'; // makes the browser load them without showing them
+    for (let i = 0; i < 20 && !track.cues?.length; i++) await new Promise((done) => setTimeout(done, 100));
+    const lines = [...(track.cues || [])].map((cue) => cue.text.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim());
+    track.mode = mode;
+    return lines.filter((line, n) => line && line !== lines[n - 1]).join(' ').slice(0, 6000);
+  }));
+
+  const result = (type, text, scope, videos) => {
     globalThis.bsDetector = { scope, ranges: [] };
     text = text.trim();
-    return { type, title: document.title, url: location.href, text: text.slice(0, MAX_CHARS), truncated: text.length > MAX_CHARS };
+    return { type, title: document.title, url: location.href, text: text.slice(0, MAX_CHARS), truncated: text.length > MAX_CHARS, videos };
   };
 
   const selection = getSelection();
-  if (String(selection).trim()) return result('selected text', String(selection), selection.getRangeAt(0).cloneRange());
+  if (String(selection).trim()) {
+    const range = selection.getRangeAt(0).cloneRange();
+    const post = range.startContainer.parentElement.closest(wholePost);
+    return result('selected text', String(selection), range, post ? (await videosIn(post)).map((captions) => ({ post: 1, captions })) : []);
+  }
 
   // A feed never ends, so check every post that is on the screen now.
   const isFeed = document.querySelector('[role="feed"]') || (['linkedin.com', 'x.com', 'twitter.com', 'facebook.com', 'threads.com', 'reddit.com'].some(onSite)
@@ -24,14 +42,22 @@ export function readPage() {
     };
     const outermost = (els) => els.filter((el) => !els.some((other) => other !== el && other.contains(el)));
 
-    // The names LinkedIn and X give to a post's own text. A post counts as on screen even if only its picture is.
-    const postText = '[data-testid="expandable-text-box"], .update-components-text, .feed-shared-text, [data-testid="tweetText"]';
+    // How LinkedIn and X label a post's own text. A post counts as on screen even if only its picture is.
+    const postText = '[data-testid="expandable-text-box"], .update-components-text, .feed-shared-text, article [lang][dir="auto"], [data-testid="tweetText"]';
     const comments = '[data-testid*="commentList"], .comments-comments-list, .comments-comment-list';
-    const wholePost = '[role="listitem"], [role="article"], article, .feed-shared-update-v2';
-    let posts = outermost([...document.querySelectorAll(postText)].filter((el) => (
-      el.innerText.trim() && !el.closest(comments) && onScreen(el.closest(wholePost) || el))));
-
+    const byPost = new Map(); // a post can hold two texts: its own, and one it quotes
+    for (const el of outermost([...document.querySelectorAll(postText)])) {
+      if (!el.innerText.trim() || el.closest(comments)) continue;
+      let post = el.closest(wholePost) || el;
+      while (post.parentElement?.closest(wholePost)) post = post.parentElement.closest(wholePost);
+      if (onScreen(post)) byPost.set(post, [...(byPost.get(post) || []), el]);
+    }
+    // On the page of one X post, leave out the replies while that post is on the screen.
+    const id = location.pathname.match(/\/status\/(\d+)/)?.[1];
+    const main = id && [...byPost.keys()].find((post) => [...post.querySelectorAll('a[href]')].some((a) => new RegExp(`/status/${id}$`).test(a.pathname)));
+    let posts = main ? [[main, byPost.get(main)]] : [...byPost];
     const areWholePosts = posts.length > 0;
+
     // On other sites, or if those names change, take every longer piece of text on the screen.
     if (!posts.length) {
       const lengths = new Map();
@@ -42,10 +68,12 @@ export function readPage() {
         while (block !== document.body && /^(inline|contents)/.test(getComputedStyle(block).display)) block = block.parentElement;
         lengths.set(block, (lengths.get(block) || 0) + walker.currentNode.data.trim().length);
       }
-      posts = outermost([...lengths].filter(([block, length]) => length >= 60 && onScreen(block)).map(([block]) => block));
+      posts = outermost([...lengths].filter(([block, length]) => length >= 60 && onScreen(block)).map(([block]) => block)).map((block) => [block, [block]]);
     }
     const withoutMore = (text) => text.trim().replace(/\s*(…|\.\.\.)\s*(see |show |read )?more$/i, '');
-    return { ...result('feed', posts.map((el) => withoutMore(el.innerText)).join('\n\n---\n\n'), posts), posts: posts.length, areWholePosts };
+    const text = posts.map(([, texts]) => texts.map((el) => withoutMore(el.innerText)).join('\n\n')).join('\n\n---\n\n');
+    const videos = (await Promise.all(posts.map(([post]) => videosIn(post)))).flatMap((found, i) => found.map((captions) => ({ post: i + 1, captions })));
+    return { ...result('feed', text, posts.flatMap(([, texts]) => texts), videos), posts: posts.length, areWholePosts };
   }
 
   const root = document.querySelector('main, article, [role="main"]') || document.body;
@@ -56,7 +84,8 @@ export function readPage() {
     !el.closest(junk) && !el.parentElement.closest(blocks) && worthReading(el.innerText.trim())));
   const text = parts.map((el) => el.innerText.trim()).join('\n\n');
   // Some pages use no paragraph tags at all, so take everything instead.
-  return text.length > 200 ? result('web page', text, parts) : result('web page', root.innerText, [root]);
+  const videos = (await videosIn(root)).map((captions) => ({ post: 1, captions }));
+  return text.length > 200 ? result('web page', text, parts, videos) : result('web page', root.innerText, [root], videos);
 }
 
 /**

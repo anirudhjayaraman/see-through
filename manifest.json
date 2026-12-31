@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BS Detector",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Marks a page's claims: red is BS, green holds up, blue can't tell.",
   "permissions": [
     "sidePanel",

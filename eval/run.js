@@ -1,9 +1,10 @@
 // Runs the baseline tasks on each model and writes the comparison table into the README.
-//   npm run compare             finding claims (12 tasks per model)
+//   npm run compare             finding claims (15 tasks per model)
 //   npm run compare -- --web    also checking facts on the web (3 tasks per model, costs more)
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { MODELS, checkFacts, cost, findClaims } from '../src/claude.js';
+import { mark } from '../src/schema.js';
 
 const { values: args } = parseArgs({ options: {
   models: { type: 'string', default: Object.keys(MODELS).join(',') },
@@ -20,9 +21,10 @@ if (!apiKey) {
 }
 
 const tasks = JSON.parse(readFileSync(here('tasks.json')));
-const share = (claims) => claims.filter((c) => c.kind !== 'fact').length / claims.length;
+const share = (claims) => claims.filter((c) => mark(c) === 'bs').length / claims.length;
 const EXPECTED = {
   none: (claims) => claims.length === 0,
+  zero: (claims) => claims.every((c) => mark(c) !== 'bs'), // claims are fine, as long as none is called BS
   few: (claims) => claims.length > 0 && share(claims) <= 1 / 3,
   some: (claims) => claims.length > 0 && share(claims) >= 0.2 && share(claims) <= 0.8,
   most: (claims) => claims.length > 0 && share(claims) >= 2 / 3,
@@ -46,7 +48,7 @@ async function record(step, model, task, call, judge) {
 
 const jobs = args.models.split(',').flatMap((model) => [
   ...tasks.claims.map((task) => () => {
-    const page = { type: task.type, title: '', url: '', text: task.text };
+    const page = { type: task.type, title: '', url: '', text: task.text, videos: task.videos };
     return record('claims', model, task, (options) => findClaims({ page, ...options }),
       ({ claims }) => EXPECTED[task.bs](claims) && (!task.kind || claims.some((c) => c.kind === task.kind)));
   }),

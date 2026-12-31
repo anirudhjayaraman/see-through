@@ -63,8 +63,13 @@ const footer = (page, note) => el('div', 'claim',
   el('p', 'note', `${note}${page.truncated ? ' Only the first 30,000 characters were read.' : ''}`),
   button('plain', 'Clear marks', () => inPage(clearMarks).catch(() => {})));
 
-/** On a feed, says how much was checked. */
-const about = ({ posts, areWholePosts }) => posts && el('p', 'note', `Checked the ${!areWholePosts ? 'text' : posts === 1 ? 'post' : `${posts} posts`} on your screen. Scroll and check again for more.`);
+/** Says how much of a feed was checked, and what was done about any video. */
+function about({ posts, areWholePosts, videos }, readsCaptions) {
+  const amount = posts && `Checked the ${!areWholePosts ? 'text' : posts === 1 ? 'post' : `${posts} posts`} on your screen. Scroll and check again for more.`;
+  const video = videos.length > 0 && (readsCaptions && videos.some((v) => v.captions)
+    ? 'It read the video captions, but did not watch the video.' : 'It did not watch the video.');
+  return (amount || video) && el('p', 'note', [amount, video].filter(Boolean).join(' '));
+}
 
 // ---- The check ----
 
@@ -88,8 +93,8 @@ async function checkWithClaude({ apiKey, model }, signal) {
   };
 
   status('Finding claims...');
-  show(about(page));
-  const found = await findClaims({ ...options, onText: (text) => show(about(page), ...claimsSoFar(text).map((claim) => claimCard(claim))) });
+  show(about(page, true));
+  const found = await findClaims({ ...options, onText: (text) => show(about(page, true), ...claimsSoFar(text).map((claim) => claimCard(claim))) });
   if (!found.ok) {
     show(...found.attempts.at(-1).errors.map((error) => el('p', 'note', error)));
     throw new Error('Claude’s reply failed the checks twice, so there is no result. Try again.');
@@ -98,7 +103,7 @@ async function checkWithClaude({ apiKey, model }, signal) {
   const { claims } = found.data;
   const attempts = [...found.attempts];
   const showClaims = async () => {
-    show(about(page), ...claims.map((claim, i) => claimCard(claim, page, i)));
+    show(about(page, true), ...claims.map((claim, i) => claimCard(claim, page, i)));
     await markItems(page, claims.map((claim) => ({ quote: claim.quote, mark: mark(claim) })));
   };
   await showClaims();

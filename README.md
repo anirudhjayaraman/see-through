@@ -40,24 +40,28 @@ Both steps use Claude. In both:
 - A reply that fails is **retried once**, with the errors. If it fails again, it is not used.
 - Code counts the BS and picks the colours.
 
+**Opinions and instructions** are not claims, so they are left out.
+
+**Videos:** Claude can't watch them. If a video has captions the page lets it read, they are sent along with the text. A claim whose only evidence is a video is blue, unless the captions show it is wrong.
+
 ## Comparing two models
 
-[12 short texts](eval/tasks.json) test step 1. They include one with no claims, one in Hindi, and one that tells the AI to approve everything.
+[15 short texts](eval/tasks.json) test step 1. They include one with no claims, one in Hindi, one that is only opinion, two with videos, and one that tells the AI to approve everything.
 Another 3 tasks, with 7 facts, test step 2.
 
 <!-- comparison -->
 | Step | Model | Right answer | Valid JSON, first try | All checks, first try | All checks, after retry | Time (median) | Cost per page |
 |---|---|---|---|---|---|---|---|
-| Finding claims | Claude Haiku 5.5 | 12/12 | 12/12 | 12/12 | 12/12 | 2.7 s | $0.0003 |
-| Finding claims | Claude Opus 5.6 | 12/12 | 12/12 | 12/12 | 12/12 | 3.7 s | $0.0087 |
-| Checking facts | Claude Haiku 5.5 | 3/3 | 3/3 | 3/3 | 3/3 | 6.3 s | $0.0344 |
-| Checking facts | Claude Opus 5.6 | 3/3 | 3/3 | 3/3 | 3/3 | 7.3 s | $0.1574 |
+| Finding claims | Claude Haiku 5.5 | 15/15 | 15/15 | 15/15 | 15/15 | 3.2 s | $0.0003 |
+| Finding claims | Claude Opus 5.6 | 15/15 | 15/15 | 15/15 | 15/15 | 2.8 s | $0.0083 |
+| Checking facts | Claude Haiku 5.5 | 3/3 | 3/3 | 2/3 | 3/3 | 5.9 s | $0.0344 |
+| Checking facts | Claude Opus 5.6 | 3/3 | 3/3 | 3/3 | 3/3 | 7.0 s | $0.1562 |
 
 Run on 2026-12-31, one run per task.
 <!-- /comparison -->
 
-**What this shows:** both models got every task right, and no reply needed a retry. On these tasks Haiku cost about 30 times less to find claims, and about 5 times less to check facts.
-It does not show that they are equally good. The tasks were too easy to separate them, and the facts were famous myths. [Every reply is saved here](eval/results.json).
+**What this shows:** both models got every task right. One Haiku reply failed a check, because it gave a source for a claim it had marked "not found", and the retry fixed it. On these tasks Haiku cost about 24 times less to find claims, and about 5 times less to check facts.
+It does not show that they are equally good. The tasks were too easy to separate them, the facts were famous myths, and the prompt was written with these texts in mind. [Every reply is saved here](eval/results.json).
 
 So Haiku is the default. You can switch to Opus in **Settings**.
 
@@ -67,7 +71,7 @@ To run it, copy `.env.example` to `.env`, add your key, then:
 npm run compare -- --web
 ```
 
-A small free model on a laptop, for contrast (step 1 only, one run, 31 December 2026):
+A small free model on a laptop, for contrast. This was an earlier version of the prompt, on the first 12 texts only (step 1, one run, 31 December 2026):
 
 | Model | Right answer | Valid JSON, first try | All checks, first try | All checks, after retry | Time (median) |
 |---|---|---|---|---|---|
@@ -77,7 +81,7 @@ An example reply was added to the prompt after an earlier run on these same 12 t
 
 ## Tests
 
-`npm test` runs 15 tests against a stand-in for the Claude API. It needs Node 22 or later, and no key or packages.
+`npm test` runs 16 tests against a stand-in for the Claude API. It needs Node 22 or later, and no key or packages.
 
 ## Limits
 
@@ -87,6 +91,7 @@ An example reply was added to the prompt after an earlier run on these same 12 t
 - On a feed, it checks the posts on your screen, up to 8 claims in all. Scroll and check again for more, or select one post's text.
 - Without a key, it only knows English phrases.
 - It reads the first 30,000 characters of a page.
+- It can read captions on X videos that have them. The LinkedIn video it was tried on had none it could read. It never sees the pictures.
 
 ## Credits
 
