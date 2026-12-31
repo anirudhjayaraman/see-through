@@ -1,363 +1,179 @@
-// sidepanel.js
-import { analyzeWithGemini } from './gemini.js';
-import { SYSTEM_PROMPT, generateUserPrompt } from './prompts.js';
-import { saveToHistory, downloadJSON, copyToClipboard, formatReport } from './utils.js';
+import { MODELS, checkFacts, claimsSoFar, cost, findClaims } from './claude.js';
+import { MARK_CSS, clearMarks, markPage, readPage, showMark } from './page.js';
+import { hypePhrases } from './quick.js';
+import { KINDS, RESULTS, headline, mark } from './schema.js';
 
-const elements = {
-  settingsSection: document.getElementById('settings-section'),
-  controlsSection: document.getElementById('controls-section'),
-  loadingSection: document.getElementById('loading-section'),
-  errorSection: document.getElementById('error-section'),
-  resultsSection: document.getElementById('results-section'),
-  historySection: document.getElementById('history-section'),
-  reasoningSection: document.getElementById('reasoning-section'),
-  reasoningChain: document.getElementById('reasoning-chain'),
-  
-  aiPercentValue: document.getElementById('ai-percent-value'),
-  varianceValue: document.getElementById('variance-value'),
-  burstinessValue: document.getElementById('burstiness-value'),
-  
-  apiKeyInput: document.getElementById('api-key-input'),
-  modelNameInput: document.getElementById('model-name-input'),
-  saveSettingsBtn: document.getElementById('save-settings'),
-  analyzeBtn: document.getElementById('analyze-btn'),
-  retryBtn: document.getElementById('retry-btn'),
-  reanalyzeBtn: document.getElementById('reanalyze-btn'),
-  copyBtn: document.getElementById('copy-btn'),
-  downloadBtn: document.getElementById('download-btn'),
-  
-  errorMessage: document.getElementById('error-message'),
-  historyList: document.getElementById('history-list'),
-  scoreRing: document.getElementById('score-ring'),
-  scoreValue: document.getElementById('score-value'),
-  verdictBanner: document.getElementById('verdict-banner'),
-  verdictText: document.getElementById('verdict-text'),
-  
-  resultTitle: document.getElementById('result-title'),
-  resultPageType: document.getElementById('result-page-type'),
-  oneLineTake: document.getElementById('one-line-take'),
-  
-  contentCoreClaim: document.getElementById('content-core-claim'),
-  contentEvidence: document.getElementById('content-evidence'),
-  contentMissing: document.getElementById('content-missing'),
-  contentBuzzwords: document.getElementById('content-buzzwords'),
-  contentAssumptions: document.getElementById('content-assumptions'),
-  contentQuestions: document.getElementById('content-questions')
+const $ = (id) => document.getElementById(id);
+const store = chrome.storage.local;
+let running = null; // lets the button stop a check in progress
+
+/** Builds an element. Text is always set as text, so a page or a model can't add HTML. */
+function el(tag, className, ...children) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children.filter(Boolean));
+  return node;
+}
+const button = (className, label, onclick) => Object.assign(el('button', className, label), { type: 'button', onclick });
+const show = (...children) => $('result').replaceChildren(...children.filter(Boolean));
+function status(text, isError = false) {
+  $('status').textContent = text;
+  $('status').className = isError ? 'error' : '';
+}
+
+// ---- The page being checked ----
+
+const activeTab = async () => ({ tabId: (await chrome.tabs.query({ active: true, currentWindow: true }))[0].id });
+const inPage = async (func, ...args) => (await chrome.scripting.executeScript({ target: await activeTab(), func, args }))[0].result;
+
+async function getPage() {
+  let page;
+  try {
+    await chrome.scripting.insertCSS({ target: await activeTab(), css: MARK_CSS });
+    await inPage(clearMarks);
+    page = await inPage(readPage);
+  } catch {
+    throw new Error("Can't read this page. Click the BS Detector icon in the toolbar while on it, then try again. Chrome's own pages can't be read.");
+  }
+  if (!page?.text) throw new Error("Couldn't find any text to check. Select the text you want, then try again.");
+  return page;
+}
+/** If the user has moved to another page, the results still show in the panel, just without marks. */
+const markItems = (page, items) => inPage(markPage, page.url, items).catch(() => {});
+
+/** One line of the result. Clicking the quote scrolls the page to it. */
+function card({ colour, label, text, why, url }, page, index) {
+  const quote = page
+    ? button('quote', `“${text}”`, async () => {
+      const found = await inPage(showMark, page.url, index).catch(() => 'gone');
+      if (found === 'folded') status('That part is folded. Click “more” on the post to see it.');
+      else status(found === 'shown' ? '' : "Can't find that here. Has the page changed?", found !== 'shown');
+    })
+    : el('span', 'quote', `“${text}”`);
+  const source = url && Object.assign(el('a', '', new URL(url).hostname.replace(/^www\./, '')), { href: url, target: '_blank', rel: 'noreferrer' });
+  return el('div', `claim ${colour}`, el('span', 'label', label), quote, el('p', '', why), source);
+}
+const claimCard = (claim, page, index) => card({
+  colour: mark(claim),
+  label: claim.check ? RESULTS[claim.check.result] : KINDS[claim.kind],
+  text: claim.quote, why: claim.check?.why || claim.why, url: claim.check?.url,
+}, page, index);
+
+const footer = (page, note) => el('div', 'claim',
+  el('p', 'note', `${note}${page.truncated ? ' Only the first 30,000 characters were read.' : ''}`),
+  button('plain', 'Clear marks', () => inPage(clearMarks).catch(() => {})));
+
+/** Says how much of a feed was checked, and what was done about any video. */
+function about({ posts, areWholePosts, videos }, readsCaptions) {
+  const amount = posts && `Checked the ${!areWholePosts ? 'text' : posts === 1 ? 'post' : `${posts} posts`} on your screen. Scroll and check again for more.`;
+  const video = videos.length > 0 && (readsCaptions && videos.some((v) => v.captions)
+    ? 'It read the video captions, but did not watch the video.' : 'It did not watch the video.');
+  return (amount || video) && el('p', 'note', [amount, video].filter(Boolean).join(' '));
+}
+
+// ---- The check ----
+
+async function checkWithoutAI() {
+  const page = await getPage();
+  const phrases = hypePhrases(page.text);
+  await markItems(page, phrases);
+  show(
+    el('p', 'headline', phrases.length ? `${phrases.length} hype ${phrases.length === 1 ? 'phrase' : 'phrases'}` : 'No hype phrases found'),
+    about(page),
+    ...phrases.map((p, i) => card({ colour: 'bs', label: 'Hype', text: p.text, why: `Plain English: ${p.plain}` }, page, i)),
+    footer(page, 'Basic mode only looks for common hype phrases. It does not understand the text.'),
+  );
+}
+
+async function checkWithClaude({ apiKey, model }, signal) {
+  const page = await getPage();
+  const options = {
+    page, model, apiKey, signal,
+    onRetry: () => status('That reply failed a check. Trying once more...'),
+  };
+
+  status('Finding claims...');
+  show(about(page, true));
+  const found = await findClaims({ ...options, onText: (text) => show(about(page, true), ...claimsSoFar(text).map((claim) => claimCard(claim))) });
+  if (!found.ok) {
+    show(...found.attempts.at(-1).errors.map((error) => el('p', 'note', error)));
+    throw new Error('Claude’s reply failed the checks twice, so there is no result. Try again.');
+  }
+
+  const { claims } = found.data;
+  const attempts = [...found.attempts];
+  const showClaims = async () => {
+    show(about(page, true), ...claims.map((claim, i) => claimCard(claim, page, i)));
+    await markItems(page, claims.map((claim) => ({ quote: claim.quote, mark: mark(claim) })));
+  };
+  await showClaims();
+
+  let problem = '';
+  if (claims.some((claim) => claim.kind === 'fact')) {
+    status('Checking facts on the web...');
+    try {
+      const facts = await checkFacts({ ...options, claims, onSearch: (query) => status(`Searching: ${query}`) });
+      attempts.push(...facts.attempts);
+      if (!facts.ok) throw new Error('Claude’s reply failed the checks twice.');
+      for (const check of facts.data.checks) claims[check.claim - 1].check = check;
+      await showClaims();
+    } catch (error) {
+      if (signal.aborted) throw error;
+      problem = `The facts were not checked. ${error.message} `;
+    }
+  }
+
+  $('result').prepend(el('p', 'headline', headline(claims)));
+  $('result').append(footer(page, `${problem}${MODELS[model].name}, about $${cost(model, attempts).toFixed(3)}. It can be wrong, so open the source before you rely on it.`));
+}
+
+// ---- Button and settings ----
+
+async function settings() {
+  // A new name, so a Gemini key saved by the old version is never sent to Claude.
+  const { claudeKey: apiKey = '', claudeModel } = await store.get(['claudeKey', 'claudeModel']);
+  return { apiKey, model: MODELS[claudeModel] ? claudeModel : Object.keys(MODELS)[0] };
+}
+async function showSettings() {
+  const { apiKey, model } = await settings();
+  $('key').value = apiKey;
+  $('model').value = model;
+  $('mode').textContent = `${apiKey
+    ? 'Sends the page text to Claude, which checks the claims and looks up the facts.'
+    : 'Basic mode: finds hype phrases only.'} On a feed, it checks every post on your screen.`;
+  $('add-key').hidden = Boolean(apiKey);
+}
+function openSettings(open) {
+  $('settings').hidden = !open;
+  $('settings-btn').setAttribute('aria-expanded', open);
+  if (open) $('key').focus();
+}
+
+$('check').onclick = async () => {
+  if (running) return running.abort();
+  running = new AbortController();
+  const { signal } = running;
+  $('check').textContent = 'Stop';
+  try {
+    const saved = await settings();
+    await (saved.apiKey ? checkWithClaude(saved, signal) : checkWithoutAI());
+    status('');
+  } catch (error) {
+    status(signal.aborted ? 'Stopped.' : error.message, !signal.aborted);
+  } finally {
+    running = null;
+    $('check').textContent = 'Check this page';
+  }
 };
-
-let currentAnalysis = null;
-let currentModel = "gemini-1.5-flash-latest"; 
-
-// Initialize
-document.addEventListener('DOMContentLoaded', async () => {
-  try {
-    const { apiKey, modelName } = await chrome.storage.local.get(['apiKey', 'modelName']);
-    if (modelName) {
-      currentModel = modelName;
-      elements.modelNameInput.value = modelName;
-    }
-    if (apiKey) {
-      elements.apiKeyInput.value = apiKey;
-    }
-    
-    // If key is missing or suspiciously short, show settings
-    // Reduced threshold to 4 to allow "DEMO" keyword
-    if (!apiKey || apiKey.trim().length < 4) {
-      showSection('settings');
-    } else {
-      showSection('controls');
-      loadHistory();
-    }
-  } catch (err) {
-    console.error('Initialization error:', err);
-    showSection('settings'); 
-  }
-});
-
-// Event Listeners
-const settingsBtn = document.getElementById('open-settings-btn');
-if (settingsBtn) {
-  settingsBtn.addEventListener('click', () => {
-    if (elements.settingsSection.classList.contains('hidden')) {
-      showSection('settings');
-    } else {
-      showSection('controls');
-      loadHistory();
-    }
-  });
-}
-
-const listModelsBtn = document.getElementById('list-models-btn');
-const modelsListDisplay = document.getElementById('models-list-display');
-
-if (listModelsBtn) {
-  listModelsBtn.addEventListener('click', async () => {
-    const key = elements.apiKeyInput.value.trim();
-    if (!key || key.toUpperCase() === 'DEMO') {
-      alert('Please enter a real API key to check models.');
-      return;
-    }
-    
-    listModelsBtn.textContent = 'Checking...';
-    modelsListDisplay.classList.add('hidden');
-    
-    try {
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${key}`);
-      const data = await response.json();
-      
-      if (data.models) {
-        const names = data.models
-          .filter(m => m.supportedGenerationMethods.includes('generateContent'))
-          .map(m => m.name.replace('models/', ''));
-        
-        modelsListDisplay.innerHTML = '<strong>Supports generation:</strong><br>' + names.join('<br>');
-        modelsListDisplay.classList.remove('hidden');
-      } else if (data.error) {
-        modelsListDisplay.textContent = `Error: ${data.error.message}`;
-        modelsListDisplay.classList.remove('hidden');
-      }
-    } catch (err) {
-      modelsListDisplay.textContent = `Error: ${err.message}`;
-      modelsListDisplay.classList.remove('hidden');
-    } finally {
-      listModelsBtn.textContent = 'Refresh Model List';
-    }
-  });
-}
-
-elements.saveSettingsBtn.addEventListener('click', async () => {
-  const key = elements.apiKeyInput.value.trim();
-  const model = elements.modelNameInput.value.trim();
-  if (key && model) {
-    await chrome.storage.local.set({ apiKey: key, modelName: model });
-    currentModel = model;
-    showSection('controls');
-    loadHistory();
-  } else {
-    alert('Please enter a valid API key and model name.');
-  }
-});
-
-elements.analyzeBtn.addEventListener('click', () => performAnalysis());
-elements.retryBtn.addEventListener('click', () => performAnalysis());
-elements.reanalyzeBtn.addEventListener('click', () => performAnalysis());
-
-elements.copyBtn.addEventListener('click', () => {
-  if (currentAnalysis) {
-    const report = formatReport(currentAnalysis);
-    copyToClipboard(report);
-    elements.copyBtn.textContent = '✅ Copied';
-    setTimeout(() => { elements.copyBtn.textContent = '📋 Copy'; }, 2000);
-  }
-});
-
-elements.downloadBtn.addEventListener('click', () => {
-  if (currentAnalysis) {
-    downloadJSON(currentAnalysis, `analysis-${Date.now()}.json`);
-  }
-});
-
-/**
- * Orchestrates the analysis process.
- */
-async function performAnalysis() {
-  const { apiKey } = await chrome.storage.local.get('apiKey');
-  if (!apiKey) {
-    showSection('settings');
-    return;
-  }
-
-  showSection('loading');
-
-  try {
-    // 1. Get content from current tab
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab) throw new Error('No active tab found.');
-
-    // Inject content script manually if it's not a pre-declared site
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        files: ['src/contentScript.js']
-      });
-    } catch (e) {
-      // Normal for pre-declared sites or sites where scripting isn't allowed
-    }
-
-    const pageData = await chrome.tabs.sendMessage(tab.id, { action: 'extract_content' });
-    if (!pageData || !pageData.content) {
-      throw new Error('Could not extract content. Try scrolling down or selecting text.');
-    }
-
-    let result;
-    // Check for Demo Mode: Keyword "DEMO"
-    if (apiKey.toUpperCase() === 'DEMO') {
-      const { MOCK_RESPONSES } = await import('../test/mock_responses.js');
-      result = MOCK_RESPONSES[pageData.type] || MOCK_RESPONSES.marketing_page;
-      await new Promise(r => setTimeout(r, 1200));
-    } else {
-    // 2. Call Gemini
-      const userPrompt = generateUserPrompt(pageData);
-      
-      // Setup reasoning UI
-      elements.reasoningChain.innerHTML = '';
-      showSection('reasoning'); // Show reasoning section during loading
-      
-      const onReasoningStep = (stepText) => {
-        const stepEl = document.createElement('div');
-        stepEl.className = 'reasoning-step';
-        stepEl.textContent = stepText;
-        elements.reasoningChain.appendChild(stepEl);
-        elements.reasoningChain.scrollTop = elements.reasoningChain.scrollHeight;
-      };
-
-      result = await analyzeWithGemini(apiKey, currentModel, SYSTEM_PROMPT, userPrompt, onReasoningStep);
-    }
-    
-    // 3. Display
-    currentAnalysis = result;
-    await saveToHistory(result);
-    displayResults(result);
-    loadHistory();
-    showSection('results');
-    
-  } catch (err) {
-    console.error('Analysis error:', err);
-    let message = err.message;
-    if (message.includes('Could not establish connection')) {
-      message = 'Please refresh the webpage and try again to re-connect the detector.';
-    }
-    elements.errorMessage.textContent = message;
-    showSection('error');
-  }
-}
-
-/**
- * Renders the analysis results in the UI.
- */
-function displayResults(data) {
-  elements.resultTitle.textContent = data.title_or_post_hook || 'Page Analysis';
-  elements.resultPageType.textContent = data.page_type.replace('_', ' ');
-  // Derive verdict deterministically from score (LLM verdict is unreliable)
-  const score = data.credibility_score;
-  const verdict = score >= 65 ? 'mostly substance' : score >= 35 ? 'mixed' : 'mostly hype';
-
-  elements.scoreValue.textContent = score;
-  elements.verdictText.textContent = verdict;
-  elements.oneLineTake.textContent = data.one_line_take;
-  
-  // Score styling
-  elements.scoreRing.style.borderColor = getScoreColor(score);
-  
-  // Verdict styling
-  elements.verdictBanner.className = `verdict-${verdict.replace(' ', '-')}`;
-  
-  // AI Metrics
-  if (data.ai_detection_metrics) {
-    elements.aiPercentValue.textContent = `${data.ai_detection_metrics.ai_probability_percent}%`;
-    elements.varianceValue.textContent = data.ai_detection_metrics.sentence_variance;
-    elements.burstinessValue.textContent = data.ai_detection_metrics.burstiness;
-    
-    // Color coding AI percent
-    const aiProb = data.ai_detection_metrics.ai_probability_percent;
-    if (aiProb >= 70) {
-      elements.aiPercentValue.style.color = 'var(--error)';
-    } else if (aiProb >= 40) {
-      elements.aiPercentValue.style.color = 'var(--warning)';
-    } else {
-      elements.aiPercentValue.style.color = 'var(--success)';
-    }
-  } else {
-    elements.aiPercentValue.textContent = 'N/A';
-    elements.varianceValue.textContent = 'N/A';
-    elements.burstinessValue.textContent = 'N/A';
-  }
-  
-  // Content sections
-  elements.contentCoreClaim.textContent = data.core_claim;
-  
-  renderList(elements.contentEvidence, data.evidence_present);
-  renderList(elements.contentMissing, data.missing_evidence);
-  renderList(elements.contentAssumptions, data.hidden_assumptions);
-  renderList(elements.contentQuestions, data.skeptical_questions);
-  
-  // Buzzwords special rendering
-  if (!data.buzzwords_detected || data.buzzwords_detected.length === 0) {
-    elements.contentBuzzwords.innerHTML = '<ul><li>None detected.</li></ul>';
-  } else {
-    elements.contentBuzzwords.innerHTML = '<ul>' + data.buzzwords_detected.map(b => `
-      <li class="buzzword-item" style="margin-bottom: 8px;">
-        <strong>${b.term}</strong>: ${b.plain_english_meaning}
-        <div style="font-size: 0.85em; color: var(--text-muted); margin-top: 2px;">${b.why_it_is_vague}</div>
-      </li>
-    `).join('') + '</ul>';
-  }
-}
-
-/**
- * Navigates between different UI sections.
- */
-function showSection(section) {
-  elements.settingsSection.classList.add('hidden');
-  elements.controlsSection.classList.add('hidden');
-  elements.loadingSection.classList.add('hidden');
-  elements.errorSection.classList.add('hidden');
-  elements.resultsSection.classList.add('hidden');
-  elements.reasoningSection.classList.add('hidden');
-  
-  if (section === 'settings') elements.settingsSection.classList.remove('hidden');
-  if (section === 'controls') elements.controlsSection.classList.remove('hidden');
-  if (section === 'loading') elements.loadingSection.classList.remove('hidden');
-  if (section === 'reasoning') {
-    elements.loadingSection.classList.remove('hidden');
-    elements.reasoningSection.classList.remove('hidden');
-  }
-  if (section === 'error') {
-    elements.errorSection.classList.remove('hidden');
-    elements.reasoningSection.classList.remove('hidden');
-  }
-  if (section === 'results') {
-    elements.resultsSection.classList.remove('hidden');
-    elements.controlsSection.classList.remove('hidden'); // Keep re-analyze visible
-    elements.reasoningSection.classList.remove('hidden'); // Keep reasoning visible for context
-  }
-}
-
-function renderList(container, items) {
-  if (!items || items.length === 0) {
-    container.innerHTML = '<li>None detected.</li>';
-    return;
-  }
-  container.innerHTML = items.map(item => `<li>${item}</li>`).join('');
-}
-
-function getScoreColor(score) {
-  if (score >= 70) return '#22c55e'; // Green
-  if (score >= 40) return '#f59e0b'; // Orange
-  return '#ef4444'; // Red
-}
-
-async function loadHistory() {
-  const { history = [] } = await chrome.storage.local.get('history');
-  if (history.length === 0) {
-    elements.historyList.innerHTML = '<li class="empty-msg">No history yet.</li>';
-    return;
-  }
-  
-  elements.historyList.innerHTML = history.map((item, index) => `
-    <li class="history-item" data-index="${index}">
-      <div class="history-title">${item.title_or_post_hook.substring(0, 40)}${item.title_or_post_hook.length > 40 ? '...' : ''}</div>
-      <div class="history-meta">${new Date(item.timestamp).toLocaleDateString()} - Score: ${item.credibility_score}</div>
-    </li>
-  `).join('');
-  
-  // Add history click listeners
-  document.querySelectorAll('.history-item').forEach(el => {
-    el.addEventListener('click', () => {
-      const index = el.dataset.index;
-      currentAnalysis = history[index];
-      displayResults(currentAnalysis);
-      showSection('results');
-    });
-  });
-}
+$('add-key').onclick = () => openSettings(true);
+$('settings-btn').onclick = () => openSettings($('settings').hidden);
+$('settings').onsubmit = async (event) => {
+  event.preventDefault();
+  await store.set({ claudeKey: $('key').value.trim(), claudeModel: $('model').value });
+  await showSettings();
+  openSettings(false);
+  show();
+  status($('key').value ? 'Key saved. Now click Check this page.' : '');
+};
+$('model').append(...Object.entries(MODELS).map(([id, m]) => new Option(m.name, id)));
+await showSettings();

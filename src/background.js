@@ -1,8 +1,4 @@
-// background.js
-chrome.sidePanel
-  .setPanelBehavior({ openPanelOnActionClick: true })
-  .catch((error) => console.error(error));
-
-chrome.runtime.onInstalled.addListener(() => {
-  console.log('See Through the Hype extension installed.');
-});
+// Opening the panel from the click handler, rather than automatically, also gives the
+// extension permission to read the page the user clicked on (activeTab).
+chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
+chrome.action.onClicked.addListener((tab) => chrome.sidePanel.open({ windowId: tab.windowId }));

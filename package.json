@@ -1,0 +1,9 @@
+{
+  "name": "bs-detector",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "compare": "node eval/run.js"
+  }
+}
