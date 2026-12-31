@@ -1,84 +1,93 @@
-# See Through the Hype 🔍✨
+# BS Detector
 
-A premium Chrome Extension that uses a **multi-turn AI agent** to help you separate real substance from marketing hype. Powered by Gemini AI, it analyzes LinkedIn posts, X threads, and web pages — running local statistical tools before forming its verdict.
+A Chrome extension that marks the claims on a page.
 
-## What's New in v1.2.1 — Agentic AI Detection
+- 🟥 **Red:** BS
+- 🟩 **Green:** holds up
+- 🟦 **Blue:** can't tell
 
-This release introduces a fully agentic analysis pipeline, where the AI calls local tools, inspects the results, and only then produces its final verdict.
+Click **Check this page** to get a headline such as "4 of 5 claims are BS". Each claim has a one-line reason.
 
-### Agentic Tool-Calling Pipeline
-The extension implements a **multi-turn conversational loop** (up to 10 turns) between Gemini and local custom tools. You can watch it work in real time via the **Agent Reasoning** panel.
+## What counts as BS
 
-### Custom Tool: `detect_ai_language`
-A local statistical stylometric engine with **5-metric weighted ensemble** scoring:
+| Label | Meaning |
+|---|---|
+| Too vague | Nothing could ever prove it wrong |
+| No proof | Presented as proven, but isn't, such as "studies show" |
+| Pressure | Fear, flattery or urgency instead of a reason |
+| Wrong or misleading | It was looked up, and a linked source disagrees |
 
-| Metric | Weight | What it measures |
-|---|---|---|
-| Sentence Variance | 50% | Burstiness — AI writes in uniform, predictable lengths |
-| Word Length Uniformity | 15% | AI uses more consistent word lengths (lower std dev) |
-| Lexical Diversity (TTR) | 15% | Type-Token Ratio — AI repeats vocabulary more |
-| Punctuation Patterns | 5% | AI overuses em-dashes and colons |
-| Contextual Signals | 15% | Formal transitions, buzzwords, lack of contractions |
+## Install
 
-Returns: `ai_probability_percent`, `sentence_variance`, `burstiness`, `confidence` (low/medium/high), and `factors[]` (detected AI signals).
+1. Download this repository and open `chrome://extensions` in Chrome 123 or later.
+2. Turn on **Developer mode**, click **Load unpacked** and choose this folder.
+3. Open a page and click the BS Detector icon.
 
-### Deterministic, Transparent Scoring
-- **Score starts at 50** and adjusts via a strict rubric: `+8` per concrete claim, `−8` per vague claim, `±10` for source presence, `−15` for high AI probability.
-- **Verdicts are derived deterministically from the score** — not from LLM opinion:
-  - 🟢 **Mostly Substance**: Score 65–100
-  - 🟡 **Mixed**: Score 35–64
-  - 🔴 **Mostly Hype**: Score 0–34
-- `temperature: 0` ensures the same post always gets the same score.
+It works straight away without a key, but only finds common hype phrases. This part uses no AI, and nothing leaves your computer.
+To check claims and facts, add a Claude API key in **Settings**. The page text then goes to Anthropic.
+Chrome keeps the key unencrypted, so use one with a low spending limit.
 
-### AI Detection Dashboard
-The results panel shows three live metrics cards directly below the verdict:
-- **AI Prob. %** — color-coded green/amber/red
-- **Variance** — raw sentence length variance
-- **Burstiness** — Coefficient of Variation (relative rhythmic variation)
+## How it works
 
-### Verdict Legend
-Every result shows a full explanation of all three possible verdicts and the scoring formula — no black boxes.
+```
+page text → 1. find the claims → 2. look up the facts on the web → colour the page
+```
 
----
+Both steps use Claude. In both:
 
-## Testing Methodology
-We built a multi-layered testing suite to ensure the stylometric engine and agentic loop are highly calibrated:
+- The reply is **streamed** as JSON. In step 1, claims appear as they arrive.
+- Code **checks every reply**. A quote must be on the page word for word. A source must be a page the search really found, and not the page's own site.
+- A reply that fails is **retried once**, with the errors. If it fails again, it is not used.
+- Code counts the BS and picks the colours.
 
-1. **Stylometric Test Harness (`test/test_detector.html`)**: A standalone web suite to run the 5-metric ensemble against known AI, bursty human, and buzzword-heavy texts directly in the browser.
-2. **Python Engine Port (`test/test_detector.py`)**: A Python port of the stylometric math used to rapidly tune coefficient weights against larger batches of text in the terminal.
-3. **End-to-End Extraction (`test/mock_pages.html`)**: Raw HTML dumps of real LinkedIn posts and X threads to verify DOM selectors correctly isolate post text from sidebar noise.
-4. **Deterministic Calibration**: `temperature: 0` plus an explicit scoring rubric strictly prevents LLM hallucinations, ensuring final scores always correctly match the verdict label.
+## Comparing two models
 
----
+[12 short texts](eval/tasks.json) test step 1. They include one with no claims, one in Hindi, and one that tells the AI to approve everything.
+Another 3 tasks, with 7 facts, test step 2.
 
-## Features
-- **Agentic Loop**: Multi-turn tool-calling with real-time Agent Reasoning chain
-- **AI Detection**: 5-metric ensemble stylometric analysis
-- **Transparent Scoring**: Explicit point-based rubric visible in every result
-- **Deterministic Verdicts**: Score always matches the verdict label
-- **Modern Minimal UI**: Glassmorphism side panel with live reasoning updates
-- **Deep Extraction**: Specialized selectors for LinkedIn and X
-- **Privacy First**: Minimal permissions using `activeTab` only
-- **Demo Mode**: Built-in test cases for presentations
+<!-- comparison -->
+| Step | Model | Right answer | Valid JSON, first try | All checks, first try | All checks, after retry | Time (median) | Cost per page |
+|---|---|---|---|---|---|---|---|
+| Finding claims | Claude Haiku 5.5 | 12/12 | 12/12 | 12/12 | 12/12 | 2.7 s | $0.0003 |
+| Finding claims | Claude Opus 5.6 | 12/12 | 12/12 | 12/12 | 12/12 | 3.7 s | $0.0087 |
+| Checking facts | Claude Haiku 5.5 | 3/3 | 3/3 | 3/3 | 3/3 | 6.3 s | $0.0344 |
+| Checking facts | Claude Opus 5.6 | 3/3 | 3/3 | 3/3 | 3/3 | 7.3 s | $0.1574 |
 
----
+Run on 2026-12-31, one run per task.
+<!-- /comparison -->
 
-## Installation
-1. **Clone** this repository.
-2. Open Chrome and navigate to `chrome://extensions/`.
-3. Enable **Developer mode** (top right).
-4. Click **Load unpacked** and select the root folder of this project.
+**What this shows:** both models got every task right, and no reply needed a retry. On these tasks Haiku cost about 30 times less to find claims, and about 5 times less to check facts.
+It does not show that they are equally good. The tasks were too easy to separate them, and the facts were famous myths. [Every reply is saved here](eval/results.json).
 
-## Setup
-1. Open the **Side Panel** by clicking the eye icon in your browser toolbar.
-2. Go to **Settings** (gear icon).
-3. Enter your **Gemini API Key** (from [Google AI Studio](https://aistudio.google.com/app/apikey)).
-4. *Optional*: Enter `DEMO` in the API Key field to try without a real key.
+So Haiku is the default. You can switch to Opus in **Settings**.
 
-## Testing with Demo Mode
-1. Enter `DEMO` as your API key in Settings.
-2. Open `test/mock_pages.html` in your browser.
-3. Click **Analyze Page Content** on any sample section.
+To run it, copy `.env.example` to `.env`, add your key, then:
 
----
-Built for skeptics, by skeptics. 🚀
+```bash
+npm run compare -- --web
+```
+
+A small free model on a laptop, for contrast (step 1 only, one run, 31 December 2026):
+
+| Model | Right answer | Valid JSON, first try | All checks, first try | All checks, after retry | Time (median) |
+|---|---|---|---|---|---|
+| qwen2.5-coder:7b | 7/12 | 11/12 | 10/12 | 11/12 | 9.5 s |
+
+An example reply was added to the prompt after an earlier run on these same 12 texts, where 5 of 12 passed the checks first time.
+
+## Tests
+
+`npm test` runs 14 tests against a stand-in for the Claude API. It needs Node 22 or later, and no key or packages.
+
+## Limits
+
+- It can be wrong. Open the source before you rely on a result.
+- "Can't tell" is common for small companies and private figures.
+- The test texts are short and invented, and the right answers are judgement calls. One run can't separate close models.
+- LinkedIn and X change their pages often, which can break finding the post. Selecting the text avoids this.
+- Without a key, it only knows English phrases.
+- It reads the first 30,000 characters of a page.
+
+## Credits
+
+Built with Claude Code for EAG V4, Sessions 1 and 2. It replaces See Through the Hype, my EAG V3 extension.
