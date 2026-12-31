@@ -15,7 +15,3 @@ build/
 .env.local
 .env.*.local
 
-# Gemini API specific
-history.json
-keys.txt
-config.json

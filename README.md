@@ -24,7 +24,7 @@ Click **Check this page** to get a headline such as "4 of 5 claims are BS". Each
 3. Open a page and click the BS Detector icon.
 
 Without a key it runs in basic mode, which only finds common hype phrases. This part uses no AI, and nothing leaves your computer.
-To check claims and facts, click **Add a Claude key**. The page text then goes to Anthropic.
+To check claims and facts, click **Add a Claude key**. The page text, and the captions of any video in it, then go to Anthropic.
 Chrome keeps the key unencrypted, so use one with a low spending limit.
 
 ## How it works
